@@ -22,6 +22,11 @@
 #include <errno.h>
 #include <string.h>
 #include <sys/ioctl.h>
+#include <sys/socket.h>
+#include <netinet/in.h>
+#include <netinet/tcp.h>
+#include <netdb.h>
+#include <stdlib.h>
 #include <stdbool.h>
 // Below is needed to set low latency.
 #include <linux/serial.h>
@@ -43,6 +48,7 @@
 #define SERIAL_READ_TIMEOUT_SEC 2;
 
 static int _RS485_fds = -1;
+static bool _RS485_is_socket = false;
 
 static struct timespec _last_serial_read_time;
 
@@ -435,6 +441,9 @@ int set_port_low_latency(int fd, const char* tty)
 
 int lock_port(int fd, const char* tty)
 {
+  if (_RS485_is_socket) {
+    return 0; // No-op for TCP sockets
+  }
   if (ioctl (fd, TIOCEXCL) < 0) {
     LOG(RSSD_LOG,LOG_ERR, "Can't put (%s) into exclusive mode (%d): %s\n", tty,errno, strerror( errno ));
     return -1;
@@ -450,6 +459,9 @@ int lock_port(int fd, const char* tty)
 
 int unlock_port(int fd)
 {
+  if (_RS485_is_socket) {
+    return 0; // No-op for TCP sockets
+  }
   if (ioctl(fd, TIOCNXCL) < 0) {
     LOG(RSSD_LOG,LOG_ERR, "Failed to remove into exclusive mode (%d): %s\n", errno, strerror( errno ));
   }
@@ -519,6 +531,68 @@ void print_file_flags(int fd) {
     }
 }
 
+// Open a TCP socket as the RS485 transport.
+// Accepts "tcp://host:port" (or "socket://host:port"). Returns fd on success, -1 on failure.
+static int init_tcp_serial_port(const char* uri)
+{
+  const char *p = uri;
+  if (strncmp(p, "tcp://", 6) == 0)        p += 6;
+  else if (strncmp(p, "socket://", 9) == 0) p += 9;
+
+  char hostbuf[256];
+  strncpy(hostbuf, p, sizeof(hostbuf) - 1);
+  hostbuf[sizeof(hostbuf) - 1] = '\0';
+
+  char *colon = strrchr(hostbuf, ':');
+  if (colon == NULL) {
+    LOG(RSSD_LOG, LOG_ERR, "TCP serial URI missing port: %s\n", uri);
+    return -1;
+  }
+  *colon = '\0';
+  const char *host = hostbuf;
+  const char *service = colon + 1;
+
+  struct addrinfo hints, *res, *ai;
+  memset(&hints, 0, sizeof(hints));
+  hints.ai_family = AF_UNSPEC;
+  hints.ai_socktype = SOCK_STREAM;
+  hints.ai_protocol = IPPROTO_TCP;
+
+  int gai = getaddrinfo(host, service, &hints, &res);
+  if (gai != 0) {
+    LOG(RSSD_LOG, LOG_ERR, "TCP serial: cannot resolve %s:%s: %s\n", host, service, gai_strerror(gai));
+    return -1;
+  }
+
+  int fd = -1;
+  for (ai = res; ai != NULL; ai = ai->ai_next) {
+    fd = socket(ai->ai_family, ai->ai_socktype, ai->ai_protocol);
+    if (fd < 0) continue;
+    if (connect(fd, ai->ai_addr, ai->ai_addrlen) == 0) break;
+    close(fd);
+    fd = -1;
+  }
+  freeaddrinfo(res);
+
+  if (fd < 0) {
+    LOG(RSSD_LOG, LOG_ERR, "TCP serial: cannot connect to %s:%s: %s\n", host, service, strerror(errno));
+    return -1;
+  }
+
+  int one = 1;
+  setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one));
+  setsockopt(fd, SOL_SOCKET, SO_KEEPALIVE, &one, sizeof(one));
+
+  // Match the tty path's 1-second read timeout (VTIME = 10).
+  struct timeval tv = { .tv_sec = 1, .tv_usec = 0 };
+  setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+
+  fcntl(fd, F_SETFD, FD_CLOEXEC);
+
+  LOG(RSSD_LOG, LOG_NOTICE, "Connected to RS485 over TCP at %s:%s (fd=%d)\n", host, service, fd);
+  return fd;
+}
+
 // https://www.cmrr.umn.edu/~strupp/serial.html#2_5_2
 // http://unixwiz.net/techtips/termios-vmin-vtime.html
 
@@ -526,8 +600,17 @@ int init_serial_port(const char* port)
 {
   struct termios tty;
 
+  if (strncmp(port, "tcp://", 6) == 0 || strncmp(port, "socket://", 9) == 0) {
+    _RS485_fds = init_tcp_serial_port(port);
+    if (_RS485_fds < 0) return -1;
+    _RS485_is_socket = true;
+    return _RS485_fds;
+  }
+
+  _RS485_is_socket = false;
+
   // Have to open with O_NONBLOCK so we don't wait for the Data Carrier Detect (DCD) signal to go high
-  _RS485_fds = open(port, O_RDWR | O_NOCTTY | O_NONBLOCK | O_CLOEXEC); 
+  _RS485_fds = open(port, O_RDWR | O_NOCTTY | O_NONBLOCK | O_CLOEXEC);
 
   if (_RS485_fds < 0)  {
     LOG(RSSD_LOG,LOG_ERR, "Unable to open port: %s: %s\n", port, strerror(errno));
@@ -609,6 +692,9 @@ void _close_serial_port(int fd)
 
   unlock_port(fd);
   close(fd);
+  if (fd == _RS485_fds) {
+    _RS485_is_socket = false;
+  }
   LOG(RSSD_LOG,LOG_DEBUG_SERIAL, "Closed serial port\n");
 }
 
@@ -871,7 +957,9 @@ void send_packet(int fd, unsigned char *packet, int length)
     LOG(RSSD_LOG,LOG_DEBUG, "Serial write %s\n",buf);
   }*/
 
-  tcdrain(fd); // Make sure buffer has been sent.
+  if (!_RS485_is_socket) {
+    tcdrain(fd); // Make sure buffer has been sent.
+  }
   //if (_aqconfig_.frame_delay > 0) {
 #ifndef RS485MON
   if (_aqconfig_.frame_delay > 0) {

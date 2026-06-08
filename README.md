@@ -37,6 +37,14 @@ https://github.com/aqualinkd/AqualinkD/issues
 ### Please see Wiki for installation instructions
 https://github.com/aqualinkd/AqualinkD/wiki
 
+### Connecting over an RS485-to-TCP bridge (EW11 etc.)
+If your RS485 bus is exposed by a network adapter such as the EW11, point
+`serial_port` at it directly — no `socat` or virtual tty required:
+```
+serial_port=tcp://192.168.1.50:502
+```
+Both `tcp://host:port` and `socket://host:port` are accepted.
+
 ### Release Notes & Changelog
 For detailed release notes and version history, see [RELEASE.md](RELEASE.md)
 
