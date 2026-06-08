@@ -7,7 +7,14 @@
 
 #include "config.h"
 
+#ifdef __APPLE__
+// macOS does not have /etc/cron.d; write to /tmp to silence the open-file
+// warning. Scheduled jobs won't actually fire here (launchd would be needed)
+// but the UI/serialization paths stay functional.
+#define CRON_FILE "/tmp/aqualinkd-cron"
+#else
 #define CRON_FILE "/etc/cron.d/aqualinkd"
+#endif
 #define CURL "curl"
 
 #define CV_SIZE 20

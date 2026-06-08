@@ -23,8 +23,10 @@
 #include <string.h>
 #include <sys/ioctl.h>
 #include <stdbool.h>
+#ifdef __linux__
 // Below is needed to set low latency.
 #include <linux/serial.h>
+#endif
 
 
 
@@ -411,7 +413,7 @@ protocolType getProtocolType(const unsigned char* packet) {
 
 int set_port_low_latency(int fd, const char* tty)
 {
-
+#ifdef __linux__
   struct serial_struct serial;
 
   if (ioctl (fd, TIOCGSERIAL, &serial) < 0) {
@@ -429,6 +431,11 @@ int set_port_low_latency(int fd, const char* tty)
 	}
 
   return 0;
+#else
+  (void)fd;
+  LOG(RSSD_LOG,LOG_NOTICE, "Low latency mode not supported on this platform for port %s\n", tty);
+  return 0;
+#endif
 }
 
 #include <sys/file.h>

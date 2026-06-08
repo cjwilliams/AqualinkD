@@ -21,9 +21,16 @@ CC_ARM64 = aarch64-linux-gnu-gcc
 CC_ARMHF = arm-linux-gnueabihf-gcc
 CC_AMD64 = x86_64-linux-gnu-gcc
 
-#LIBS := -lpthread -lm
-# from documentation -lrt would be needed for glibc 2.17 & prior (debug clock realtime messages), but seems to be needed for armhf 2.24
-LIBS := -lpthread -lm -lrt
+# macOS: no -lrt (clock_gettime is in libc), no systemd, so AQ_MANAGER is unavailable.
+ifeq ($(shell uname -s),Darwin)
+  AQ_MANAGER =
+  LIBS := -lpthread -lm
+  CC = clang
+else
+  #LIBS := -lpthread -lm
+  # from documentation -lrt would be needed for glibc 2.17 & prior (debug clock realtime messages), but seems to be needed for armhf 2.24
+  LIBS := -lpthread -lm -lrt
+endif
 
 # Standard compile flags
 GCCFLAGS = -Wall -O3
@@ -167,8 +174,17 @@ SL_OBJ_FILES_AMD64 := $(patsubst $(SRC_DIR)/%.c,$(SL_OBJ_DIR_AMD64)/%.o,$(SL_SRC
 #MG_OBJ_FILES := $(patsubst %.c,$(OBJ_DIR)/%.o,$(MG_SRC))
 
 # define the executable file
+# On macOS, default native build outputs to ./release/aqualinkd-darwin
+# (consistent with the -armhf/-arm64/-amd64 suffixes) and the all target
+# refreshes ./release/aqualinkd -> ./aqualinkd-darwin so the documented
+# command stays correct.
+ifeq ($(UNAME_S),Darwin)
+MAIN = ./release/aqualinkd-darwin
+RSMON = ./release/rs485mon-darwin
+else
 MAIN = ./release/aqualinkd
 RSMON = ./release/rs485mon
+endif
 DEBG = ./release/aqualinkd-debug
 DDEVICE = ./release/dummydevice
 DREADER = ./release/dummyreader
@@ -233,9 +249,17 @@ debugbuild: armhf arm64
 
 
 # Rules to pass to make.
+ifeq ($(UNAME_S),Darwin)
+all:    $(MAIN) $(RSMON)
+	ln -sf ./aqualinkd-darwin ./release/aqualinkd
+	ln -sf ./rs485mon-darwin  ./release/rs485mon
+	$(info $(MAIN) has been compiled)
+	$(info $(RSMON) has been compiled)
+else
 all:    $(MAIN) $(RSMON)
 	$(info $(MAIN) has been compiled)
 	$(info $(RSMON) has been compiled)
+endif
 
 slog:	$(RSMON)
 	$(info $(RSMON) has been compiled)

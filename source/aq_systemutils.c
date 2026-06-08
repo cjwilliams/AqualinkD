@@ -36,6 +36,7 @@ bool remount_root_ro(bool readonly)
     return false;
 #endif
 
+#ifdef __linux__
     if (readonly)
     {
         LOG(AQUA_LOG, LOG_INFO, "reMounting root RO\n");
@@ -53,6 +54,10 @@ bool remount_root_ro(bool readonly)
         mount(NULL, "/", NULL, MS_REMOUNT, NULL);
         return true;
     }
+#else
+    (void)readonly;
+    return false;
+#endif
 }
 
 FILE *aq_open_file(char *filename, bool *ro_root, bool *created_file)

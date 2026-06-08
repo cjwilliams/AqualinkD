@@ -683,7 +683,11 @@ int startup(char *self, char *cfgFile)
     // sprintf(pidfile, "%s/%s.pid",PIDLOCATION, basename(argv[0]));
     //sprintf(pidfile, "%s/%s.pid", "/run", basename(argv[0]));
     //sprintf(pidfile, "%s/%s.pid", "/run", basename(self));
+#ifdef __APPLE__
+    sprintf(pidfile, "%s/%s.pid", "/var/run", _aqualink_data.self);
+#else
     sprintf(pidfile, "%s/%s.pid", "/run", _aqualink_data.self);
+#endif
     daemonise(pidfile, main_loop);
   }
   else

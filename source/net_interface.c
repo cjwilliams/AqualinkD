@@ -7,10 +7,16 @@
 #include <stdbool.h>
 #include <ifaddrs.h>
 #include <net/if.h>
+#ifdef __linux__
 #include <netpacket/packet.h>
+#else
+#include <net/if_dl.h>
+#endif
 #include <netinet/in.h>
 #include <arpa/inet.h>
 #include <unistd.h>
+#include <libgen.h>
+#include <stdlib.h>
 
 #include "net_interface.h"
 #include "utils.h"
@@ -106,29 +112,30 @@ const net_iface *get_first_valid_interface()
       found = true;
     }
 
+#ifdef __linux__
     if (family == AF_PACKET)
     {
       struct sockaddr_ll *s = (struct sockaddr_ll *)ifa->ifa_addr;
       if (s->sll_halen == 6 &&
           (!found || strcmp(info.name, ifa->ifa_name) == 0))
       {
+        const unsigned char *m = (const unsigned char *)s->sll_addr;
+#else
+    if (family == AF_LINK)
+    {
+      struct sockaddr_dl *s = (struct sockaddr_dl *)ifa->ifa_addr;
+      if (s->sdl_alen == 6 &&
+          (!found || strcmp(info.name, ifa->ifa_name) == 0))
+      {
+        const unsigned char *m = (const unsigned char *)LLADDR(s);
+#endif
         snprintf(info.mac, sizeof(info.mac),
                  "%02x:%02x:%02x:%02x:%02x:%02x",
-                 (unsigned char)s->sll_addr[0],
-                 (unsigned char)s->sll_addr[1],
-                 (unsigned char)s->sll_addr[2],
-                 (unsigned char)s->sll_addr[3],
-                 (unsigned char)s->sll_addr[4],
-                 (unsigned char)s->sll_addr[5]);
+                 m[0], m[1], m[2], m[3], m[4], m[5]);
 
         snprintf(info.rawmac, sizeof(info.rawmac),
                  "%02x%02x%02x%02x%02x%02x",
-                 (unsigned char)s->sll_addr[0],
-                 (unsigned char)s->sll_addr[1],
-                 (unsigned char)s->sll_addr[2],
-                 (unsigned char)s->sll_addr[3],
-                 (unsigned char)s->sll_addr[4],
-                 (unsigned char)s->sll_addr[5]);
+                 m[0], m[1], m[2], m[3], m[4], m[5]);
       }
     }
   }
@@ -170,9 +177,17 @@ char *generate_mqtt_id() {
   static bool created=false;
 
   if (!created){
+#ifdef __linux__
     extern char *__progname; // glibc populates this
+    const char *progname = __progname;
+#else
+    const char *progname = getprogname();
+#endif
     int i;
-    strncpy(ID, basename(__progname), MQTT_ID_LEN);
+    char progbuf[MQTT_ID_LEN + 1];
+    strncpy(progbuf, progname ? progname : "aqualinkd", sizeof(progbuf));
+    progbuf[sizeof(progbuf) - 1] = '\0';
+    strncpy(ID, basename(progbuf), MQTT_ID_LEN);
     i = strlen(ID);
 
     if ( i > 9) { i=9; } // cut down to 9 characters (aqualinkd)

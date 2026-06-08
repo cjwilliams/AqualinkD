@@ -713,6 +713,7 @@ https://github.com/freebsd/freebsd-src/blob/master/sys/libkern/strlcpy.c
  * chars will be copied.  Always NUL terminates (unless dsize == 0).
  * Returns strlen(src); if retval >= dsize, truncation occurred.
  */
+#if !defined(__APPLE__) && !defined(__FreeBSD__) && !defined(__OpenBSD__) && !defined(__NetBSD__)
 size_t strlcpy(char * __restrict dst, const char * __restrict src, size_t dsize)
 {
 	const char *osrc = src;
@@ -736,6 +737,7 @@ size_t strlcpy(char * __restrict dst, const char * __restrict src, size_t dsize)
 
 	return(src - osrc - 1);	/* count does not include NUL */
 }
+#endif
 
 char *cleanalloc(char*str)
 {
