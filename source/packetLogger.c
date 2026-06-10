@@ -68,7 +68,8 @@ void logPacketByte(const unsigned char *byte)
   if (_byteLogFile != NULL) {
     sprintf(buff, "0x%02hhx|",*byte);
     fputs( buff, _byteLogFile);
-  } 
+    fflush(_byteLogFile);
+  }
   //}
 }
 
